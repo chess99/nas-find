@@ -7,7 +7,8 @@
 | 文件 | 用途 |
 |---|---|
 | `website/src/content.mjs` | 中文、英文文案；修改功能说明时同时更新两种语言 |
-| `website/site.config.mjs` | 正式域名、已公开的稳定版本、内容核对日期、统计 ID |
+| `website/site.config.mjs` | 正式域名、自动解析的版本、内容核对日期、统计 ID |
+| `website/release.mjs` | 校验正式 Release 与下载文件，本地预览读取统一版本 |
 | `website/build.mjs` | 页面模板、结构化数据、语言替代链接及搜索抓取文件 |
 | `website/public/assets/` | 样式、交互、统计、图标、真实界面与分享预览图片 |
 | `website/tools/screenshots.mjs` | 使用真实桌面 HTML / 共用 Explorer 与合成文件重新生成截图 |
@@ -17,7 +18,11 @@
 
 官网开始使用页提供部署与连接的入口说明，具体参数继续维护在[部署文档](deployment.md)和[使用说明](usage.md)。官网不复制整套安装命令，避免产生相互冲突的配置来源。
 
-下载链接固定到 `site.config.mjs` 中**已公开的稳定版**，不读取可能仍未发布的根目录产品版本，也不依赖访客实时访问 GitHub API。产品正式发布后，确认三个安装包已公开，再更新官网的 `release`、对应能力说明和 `reviewed`，提交官网变更即可发布。保持 `reviewed` 为实际核对日期，不在每次构建时刷新。
+产品版本统一维护在根目录 `version.json`，发版流程校验标签与该文件一致。官网 CI 在构建时通过 GitHub API 读取 Latest 正式 Release，并确认三个安装包、`LICENSE` 和 `SHA256SUMS.txt` 均已上传且非空。页面版本号、中英文下载链接和结构化数据共用这一份发布快照；校验文件与使用、部署文档固定到该版本，更新记录统一进入 [Releases 列表](https://github.com/chess99/nas-find/releases)。访客访问官网时不需要请求 GitHub API。
+
+官网维护时，main 可能已经升级到尚未发布的版本，所以线上构建始终选择已公开的 Latest 正式版。API 请求失败、版本不合法或文件不全会使构建失败，保留原官网，不回退到源码版本。RC 不会成为官网的稳定下载。离线本地预览默认读取 `version.json`，RC 使用预发布标记；要复现线上版本，构建和测试时设置 `WEBSITE_RELEASE_FILE` 指向 `gh api repos/chess99/nas-find/releases/latest` 保存的 JSON 文件。
+
+正式发版后无需手动修改官网版本或下载链接。新增功能如需在官网介绍，仍需更新中英文内容；`reviewed` 保持实际内容核对日期，不在每次构建时刷新。
 
 ## 本地预览与验证
 
@@ -64,13 +69,17 @@ GitHub 仓库 Settings → Pages 的 Source 使用 **GitHub Actions**，Custom d
 
 | 事件 | 行为 |
 |---|---|
-| main 上修改 `website/**` 或 `.github/workflows/website.yml` | 检查通过后自动发布 |
+| main 上修改 `website/**`、官网工作流、`version.json` 或共用版本 / 发布脚本 | 检查通过后自动发布，下载仍指向已公开正式版 |
 | PR 修改上述路径 | 仅构建与检查，不部署 |
 | Actions 手动运行 Website，选择 main | 检查通过后发布 |
 | 手动选择其他分支 | 仅构建与检查，不部署 |
-| 仅修改客户端、服务端、仓库文档，或推送产品版本 tag | 不触发官网工作流 |
+| 标签触发的 `Release` 工作流成功完成 | 自动构建并部署 main 上的官网，选择最新正式版；RC 发布仍保持正式版下载 |
+| `Release` 失败或仅手动验证构建 | 不触发官网构建 |
+| 仅修改客户端、服务端或仓库文档 | 不单独触发官网工作流 |
 
-官网改动通常可以独立发布，因此使用路径过滤即可，无需单独维护官网 tag。产品 `v*` 标签仍由已有 `Release` 工作流处理。官网流程只有部署任务获得 `pages: write` 和 `id-token: write` 权限，使用 `github-pages` 环境。
+官网改动可以独立发布，无需维护官网 tag。产品 `v*` 标签由 `Release` 工作流处理，官网通过 `workflow_run` 等待其成功完成；由 `GITHUB_TOKEN` 创建 Release 不会触发普通的 `release: published` 工作流，因此不使用该事件串联。每次都从 GitHub 读取当前 Latest 正式版，避免旧版本重跑或 RC 发布把官网降回旧版。所有正式官网构建共用并发组，串行执行；PR 独立检查。官网流程只有部署任务获得 `pages: write` 和 `id-token: write` 权限，使用 `github-pages` 环境。
+
+官网部署失败不撤销已发布的产品，也不删除当前官网；修复后在 Actions 手动运行 main 上的 `Website` 即可补发，无需重建安装包。
 
 回滚官网时，撤销有问题的官网提交并推送 main；也可恢复上一版官网文件后提交。不要只重跑旧工作流来永久回滚，否则后续 main 构建仍会重新部署新文件。
 

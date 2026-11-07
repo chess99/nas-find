@@ -67,3 +67,22 @@ test('Crawl files and download destinations use the production host and public r
     }
   }
 });
+
+test('版本标记、结构化数据、下载与文档一致，更新记录始终进入 Releases 列表', async () => {
+  for (const path of paths) {
+    const html = await read(path + 'index.html');
+    const notes = [...html.matchAll(/href="([^"]+)"[^>]*data-event="release_click" data-value="release"/g)];
+    assert.ok(notes.length > 0);
+    for (const [, href] of notes) assert.equal(href, `${site.repository}/releases`);
+    assert.ok(html.includes(`${site.repository}/blob/v${site.release}/docs/usage.md`));
+    assert.ok(!html.includes('/blob/main/docs/'));
+    if (path === '/' || path === '/en/') {
+      assert.ok(html.includes(`v${site.release} · `));
+      const schema = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]);
+      const software = schema['@graph'].find(node => node['@type'] === 'SoftwareApplication');
+      assert.equal(software.softwareVersion, site.release);
+      assert.equal(software.downloadUrl, `${site.repository}/releases/tag/v${site.release}`);
+      assert.ok(html.includes(`href="${software.downloadUrl}"`), '校验文件入口对应下载版本');
+    }
+  }
+});

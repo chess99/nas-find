@@ -3,20 +3,29 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'version.json', 'scripts/version.mjs', 'scripts/release.mjs', '.github/workflows/website.yml']
   pull_request:
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'version.json', 'scripts/version.mjs', 'scripts/release.mjs', '.github/workflows/website.yml']
+  # Release is published with GITHUB_TOKEN, which does not trigger release: published workflows.
+  workflow_run:
+    workflows: ['Release']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: website-${{ github.ref }}
+  group: website-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: false
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -28,6 +37,12 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: website/package-lock.json
+      - name: Resolve latest published stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/website-release.json"
+          echo "WEBSITE_RELEASE_FILE=$RUNNER_TEMP/website-release.json" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm test
       - run: npx playwright install --with-deps chromium
