@@ -13,7 +13,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
-from .queries import Queries
+from .queries import Queries, QueryUnavailable
 from . import __version__
 from .protocol import API_VERSION, MIN_CLIENT_API_VERSION, CAPABILITIES
 from .media import AudioCompatibility, MediaError
@@ -280,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.sessions.pop(jar["nasfind_session"].value, None)
                 return self._json(200, {"ok": True}, {"Set-Cookie": "nasfind_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
             self._json(404, {"error": "操作不存在"})
+        except QueryUnavailable as exc:
+            self._json(400, {"error": str(exc)})
         except (ValueError, OSError, KeyError):
             self._json(400, {"error": "请求格式无效"})
 

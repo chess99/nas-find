@@ -241,8 +241,8 @@ class NasViewModel(application: Application) : AndroidViewModel(application) {
             catch (e: Exception) {
                 if (revision == token.first) {
                     handleError(e)
-                    search = if (e is ApiException && e.status == 400) search.copy(error = message(e))
-                        else search.copy(pageErrors = search.pageErrors + (offset to message(e)))
+                    val error = PageError(message(e), needsSearch = e is ApiException && e.status == 400)
+                    search = search.copy(pageErrors = search.pageErrors + (offset to error))
                 }
             } finally { loading.remove(token) }
         }
@@ -258,7 +258,7 @@ class NasViewModel(application: Application) : AndroidViewModel(application) {
         if (backStack.isNotEmpty()) {
             val frame = backStack.removeLast()
             query = frame.query; filters = frame.filters; search = frame.search; scroll = frame.scroll
-            if (search.ready) loadPage(scroll.first / PAGE_SIZE * PAGE_SIZE, retry = true)
+            if (search.ready) loadPage(scroll.first / PAGE_SIZE * PAGE_SIZE)
             else startSearch()
         } else { browsing = false; query = ""; filters = Filters(); search = SearchState(); scroll = 0 to 0 }
     }
@@ -518,7 +518,6 @@ class NasViewModel(application: Application) : AndroidViewModel(application) {
         if (e is CompatibilityException) { online = false; notice = e.message; return }
         if (e is ApiException) {
             if (e.status == 401) { RemoteFileProvider.clear(); needsLogin = true; online = false; store.forget(); exitSelection() }
-            if (e.status == 400 && e.message?.contains("过期") == true) search = search.copy(error = e.message)
         } else if (e is TransportException) online = false
     }
     private fun message(e: Exception): String = when (e) {

@@ -121,8 +121,10 @@ fun textPath(path: String): String {
     return path + "\r\n"
 }
 
+data class PageError(val message: String, val needsSearch: Boolean)
+
 data class SearchState(val id: String = "", val total: Int = 0, val complete: Boolean = false,
-    val error: String? = null, val pages: Map<Int, List<Entry>> = emptyMap(), val pageErrors: Map<Int, String> = emptyMap()) {
+    val error: String? = null, val pages: Map<Int, List<Entry>> = emptyMap(), val pageErrors: Map<Int, PageError> = emptyMap()) {
     val ready get() = id.isNotEmpty() && complete && error == null
     fun entry(index: Int) = pages[index / PAGE_SIZE * PAGE_SIZE]?.firstOrNull { it.index == index }
 }

@@ -60,24 +60,41 @@ export class Explorer {
     this.$('count').textContent='正在搜索…';this.$('notice').hidden=true;this.viewport.scrollTop=0;
     try{const info=await this.api.create({query:this.$('query').value.trim(),category:this.$('category').value,extension:this.$('extension').value.trim(),scope:scopedPath(this.$('source').value,this.$('scope').value),match_path:this.$('match').checked});
       if(version!==this.version){this.api.cancel(info.id).catch(()=>{});return;}
-      this.id=info.id;this.accept(info);await this.load(0);this.poll();
+      this.id=info.id;this.accept(info);await this.load(0);
+      if(version===this.version)this.poll();
     }catch(e){if(version===this.version)this.fail(e);}
   }
-  accept(info){this.total=info.total;this.ready=info.complete&&!info.error;this.$('count').textContent=info.complete?`${info.total.toLocaleString()} 个结果`:`已找到 ${info.total.toLocaleString()} 个 · 正在统计…`;this.$('time').textContent=info.complete?`${info.milliseconds} ms`:'';this.$('notice').hidden=!info.error;if(info.error){this.$('notice').textContent=`结果不完整：${info.error}`;}this.draw();}
-  fail(e){this.$('notice').textContent=String(e.message||e);this.$('notice').hidden=false;this.ready=false;this.updateSelection();}
+  accept(info){
+    if(this.ready&&!info.complete)return;
+    this.total=info.total;this.ready=info.complete&&!info.error;
+    this.$('count').textContent=info.complete?`${info.total.toLocaleString()} 个结果`:`已找到 ${info.total.toLocaleString()} 个 · 正在统计…`;
+    this.$('time').textContent=info.complete?`${info.milliseconds} ms`:'';
+    this.$('notice').hidden=!info.error;
+    if(info.error)this.$('notice').textContent=`结果不完整：${info.error}`;
+    this.draw();
+  }
+  fail(e){this.$('notice').textContent=String(e.message||e);this.$('notice').hidden=false;}
   async poll(){
-    clearTimeout(this.pollTimer);if(!this.id)return;const version=this.version,id=this.id;
+    clearTimeout(this.pollTimer);if(!this.id||this.ready)return;const version=this.version,id=this.id;
     try{const offset=Math.floor(this.startIndex()/PAGE)*PAGE;const data=await this.api.page(id,offset);if(version!==this.version)return;this.put(offset,data.results);this.accept(data);
-      if(!data.error)this.pollTimer=setTimeout(()=>this.poll(),data.complete?60000:200);
-    }catch(e){if(version===this.version)this.fail(e);}
+      if(!data.complete&&!data.error&&!this.ready)this.pollTimer=setTimeout(()=>this.poll(),200);
+    }catch(e){if(version===this.version&&!this.ready)this.fail(e);}
   }
-  put(offset,rows){this.cache.delete(offset);this.cache.set(offset,rows);while(this.cache.size>12)this.cache.delete(this.cache.keys().next().value);}
+  put(offset,rows){
+    if((this.cache.get(offset)?.length||0)>rows.length)return;
+    this.cache.delete(offset);this.cache.set(offset,rows);
+    while(this.cache.size>12)this.cache.delete(this.cache.keys().next().value);
+  }
   async load(offset){
-    if(!this.id||!Number.isSafeInteger(offset)||offset<0||this.inflight.has(offset)||this.inflight.size>=3)return;const version=this.version,id=this.id;
+    if(!this.id||!Number.isSafeInteger(offset)||offset<0)return;
+    const existing=this.inflight.get(offset);
+    if(existing){await existing.catch(()=>{});return;}
+    if(this.inflight.size>=3)return;const version=this.version,id=this.id;
     const pending=this.api.page(id,offset);this.inflight.set(offset,pending);
     try{const data=await pending;if(version!==this.version)return;this.put(offset,data.results);this.accept(data);}
-    catch(e){if(version===this.version)this.fail(e);}
-    finally{if(version===this.version){this.inflight.delete(offset);if(this.ready)this.draw();}}
+    catch(e){if(version===this.version)this.fail(e);return;}
+    finally{if(version===this.version)this.inflight.delete(offset);}
+    if(this.ready)this.draw();
   }
   file(index){return this.cache.get(Math.floor(index/PAGE)*PAGE)?.find(f=>f.index===index);}
   height(){return Math.min(MAX_HEIGHT,this.total*ROW);}
@@ -98,7 +115,7 @@ export class Explorer {
         const icon=document.createElement('span');icon.className='ex-icon'+(file.directory?' folder':'');icon.textContent=file.directory?'':file.name.split('.').at(-1).slice(0,3).toUpperCase();
         const text=document.createElement('span');text.textContent=file.name;name.append(icon,text);path.textContent=file.path.includes('/')?file.path.slice(0,file.path.lastIndexOf('/')):'共享根目录';type.textContent=file.directory?'文件夹':file.name.includes('.')?file.name.split('.').at(-1).toUpperCase():'文件';row.append(name,path,type);row.title=file.path;
         row.onclick=e=>{this.selection.choose(i,{ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey});this.viewport.focus({preventScroll:true});this.paint();};
-        row.ondblclick=()=>{this.selection.choose(i);this.paint();this.singleAction('open');};
+        row.ondblclick=()=>{this.selection.choose(i);this.paint();this.singleAction('open',file);};
         row.oncontextmenu=e=>{e.preventDefault();if(!this.selection.contains(i))this.selection.choose(i);this.selection.focus=i;this.viewport.focus({preventScroll:true});this.paint();this.menu(e);};
       }layer.append(row);
     }
@@ -111,8 +128,26 @@ export class Explorer {
     this.$('selection').querySelector('span').textContent=count?`${this.selection.all?'已选择全部结果':'已选择'} ${count.toLocaleString()} 项${!this.ready?'，正在统计':''}`:(this.api.platform==='macos'?'⌘A 全选全部结果 · ⌘⇧C 复制路径':'Ctrl+A 全选全部结果 · Ctrl+Shift+C 复制路径');
   }
   paint(){for(const row of this.$('visible').children){const selected=this.selection.contains(Number(row.dataset.index));row.classList.toggle('selected',selected);row.setAttribute('aria-selected',String(selected));}this.updateSelection();}
-  async selectedFile(){if(this.selection.count(this.total)!==1)return null;let index=this.selection.focus;if(index<0||!this.selection.contains(index)){index=0;while(index<this.total&&!this.selection.contains(index))index++;}if(!this.file(index))await this.load(Math.floor(index/PAGE)*PAGE);return this.file(index);}
-  async singleAction(action,captured=null){const file=captured||await this.selectedFile();if(!file){this.notify('此操作仅支持单个项目；批量路径请用 Ctrl+Shift+C');return;}try{await this.api.action(file,action);}catch(e){this.notify(String(e.message||e));}}
+  async selectedFile(){
+    if(this.selection.count(this.total)!==1)return null;
+    const version=this.version;
+    let index=this.selection.focus;
+    if(index<0||!this.selection.contains(index)){
+      index=0;
+      while(index<this.total&&!this.selection.contains(index))index++;
+    }
+    if(!this.file(index))await this.load(Math.floor(index/PAGE)*PAGE);
+    return version===this.version?this.file(index):null;
+  }
+  async singleAction(action,captured=null){
+    if(!captured&&this.selection.count(this.total)!==1){
+      this.notify('此操作仅支持单个项目，批量路径请用 Ctrl+Shift+C');
+      return;
+    }
+    const file=captured||await this.selectedFile();
+    if(!file)return;
+    try{await this.api.action(file,action);}catch(e){this.notify(String(e.message||e));}
+  }
   key(e){
     if(e.isComposing)return;const key=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
     if(ctrl&&key==='a'){e.preventDefault();this.selection.selectAll();this.paint();}
@@ -124,6 +159,7 @@ export class Explorer {
   }
   async menu(event){
     const count=this.selection.count(this.total);if(!count)return;const single=count===1,items=[],request={id:this.id,selection:this.selection.payload()},file=single?await this.selectedFile():null;
+    if(single&&!file)return;
     const batch=(mode,options={})=>this.bulk(mode,{}, {...request,unc:false,quoted:false,format:'txt',...options});
     if(single)items.push({text:'打开',action:()=>this.singleAction('open',file)},{text:'打开所在位置',action:()=>this.singleAction('reveal',file)},{text:'打开方式…',native:'open_with',action:()=>this.singleAction('open_with',file)},{text:'复制文件',action:()=>this.singleAction('copy_file',file)},{separator:true});
     items.push({text:`复制路径${count>1?`（${count.toLocaleString()} 项）`:''}`,enabled:this.ready,action:()=>batch('clipboard')},{text:'复制带引号的路径',enabled:this.ready,action:()=>batch('clipboard',{quoted:true})},{text:'复制 UNC 路径',enabled:this.ready,action:()=>batch('clipboard',{unc:true})},{text:'导出 TXT 路径清单',enabled:this.ready,action:()=>batch('export')},{text:'导出 CSV 完整清单',enabled:this.ready,action:()=>batch('export',{format:'csv'})});

@@ -394,9 +394,15 @@ class MainActivity : ComponentActivity() {
                 val entry = vm.search.entry(index)
                 if (entry == null) {
                     val offset = index / PAGE_SIZE * PAGE_SIZE
+                    val error = vm.search.pageErrors[offset]
                     Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (offset in vm.search.pageErrors) "这一页加载失败" else "正在加载…", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (offset in vm.search.pageErrors) TextButton(onClick = { vm.loadPage(offset, true) }) { Text("重试") }
+                        val label = if (error?.needsSearch == true) "这一页加载失败" else error?.message ?: "正在加载…"
+                        Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (error != null) {
+                            TextButton(onClick = { if (error.needsSearch) vm.startSearch() else vm.loadPage(offset, true) }) {
+                                Text(if (error.needsSearch) "重新搜索" else "重试")
+                            }
+                        }
                     }
                 } else FileRow(entry, if (vm.editing) "" else vm.query, vm.selectionMode, vm.selection.contains(index), vm.canOperateResults && (pickRequest == null || entry.directory || pickRequest.accepts(entry.mime(""))),
                     onClick = { if (pickRequest != null) {

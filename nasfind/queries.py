@@ -91,8 +91,12 @@ class Snapshot:
                 self.process.kill()
 
 
+class QueryUnavailable(ValueError):
+    pass
+
+
 class Queries:
-    TTL = 15 * 60
+    DOWNLOAD_TTL = 15 * 60
     MAX_SNAPSHOTS = 24
     MAX_BYTES = 2 * 1024 ** 3
 
@@ -116,18 +120,28 @@ class Queries:
     def _clean_loop(self):
         while not self.stopping.wait(60):
             with self.lock:
-                self._prune()
+                self._evict()
+                self._prune_downloads()
 
-    def _prune(self):
+    def _evict(self, reserve=0):
+        sizes = {job.id: job.path.stat().st_size for job in self.jobs.values()}
+        size = sum(sizes.values())
+        if len(self.jobs) + reserve <= self.MAX_SNAPSHOTS and size <= self.MAX_BYTES:
+            return True
+        finished = sorted((job for job in self.jobs.values() if job.finished.is_set() and not job.pins),
+                          key=lambda job: job.touched)
+        for job in finished:
+            job.path.unlink(missing_ok=True)
+            del self.jobs[job.id]
+            size -= sizes[job.id]
+            if len(self.jobs) + reserve <= self.MAX_SNAPSHOTS and size <= self.MAX_BYTES:
+                return True
+        return False
+
+    def _prune_downloads(self):
         now = time.monotonic()
-        for key, job in list(self.jobs.items()):
-            if now - job.touched > self.TTL and not job.pins:
-                job.cancel()
-                if job.finished.is_set():
-                    job.path.unlink(missing_ok=True)
-                    del self.jobs[key]
         for key, (owner, path, created) in list(self.downloads.items()):
-            if now - created > self.TTL:
+            if now - created > self.DOWNLOAD_TTL:
                 path.unlink(missing_ok=True)
                 del self.downloads[key]
 
@@ -151,18 +165,12 @@ class Queries:
         if len(terms) > 12:
             raise ValueError("请减少关键词数量")
         with self.lock:
-            self._prune()
             # Cancel only unfinished work. Completed selections remain valid for exports.
             for old in self.jobs.values():
                 if old.owner == owner and not old.finished.is_set():
                     old.cancel()
-            if len(self.jobs) >= self.MAX_SNAPSHOTS or sum(j.path.stat().st_size for j in self.jobs.values()) > self.MAX_BYTES:
-                finished = sorted((j for j in self.jobs.values() if j.finished.is_set() and not j.pins), key=lambda j: j.touched)
-                if not finished:
-                    raise ValueError("正在处理的查询较多，请稍后重试")
-                old = finished[0]
-                old.path.unlink(missing_ok=True)
-                del self.jobs[old.id]
+            if not self._evict(reserve=1):
+                raise ValueError("正在处理的查询较多，请稍后重试")
             job = Snapshot(self.directory, owner)
             self.jobs[job.id] = job
             self.pool.submit(self._build, job, terms, scope, extension, category, match_path, recursive)
@@ -291,8 +299,8 @@ class Queries:
             if not isinstance(key, str):
                 raise ValueError("查询标识无效")
             job = self.jobs.get(key)
-            if not job or job.owner != owner or time.monotonic() - job.touched > self.TTL:
-                raise ValueError("查询结果已过期，请重新搜索；不会替换当前选择")
+            if not job or job.owner != owner:
+                raise QueryUnavailable("无法读取这次搜索的结果，请重新搜索")
             job.touched = time.monotonic()
             return job
 
@@ -392,10 +400,10 @@ class Queries:
 
     def close(self):
         self.stopping.set()
+        self.cleaner.join()
         for job in self.jobs.values():
             job.cancel()
         self.pool.shutdown(wait=True)
-        self.cleaner.join(timeout=2)
         for job in self.jobs.values():
             job.path.unlink(missing_ok=True)
         for _, path, _ in self.downloads.values():

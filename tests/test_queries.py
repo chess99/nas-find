@@ -126,7 +126,7 @@ class QuerySnapshots(unittest.TestCase):
         self.assertEqual(selected["selected_total"], 620)
         with self.assertRaises(ValueError): self.queries.create("owner", {"recursive": "false"})
 
-    def test_snapshot_survives_index_publish_and_expiry_is_explicit(self):
+    def test_snapshot_survives_index_publish(self):
         key = self.query(query="needle", category="video")
         before = self.queries.page("owner", key, 600)
         other = self.engine.state / "replacement.db"
@@ -135,8 +135,6 @@ class QuerySnapshots(unittest.TestCase):
             os.replace(other, self.engine.database)
             self.engine.metadata = {"finished_at": 2}
         self.assertEqual(self.queries.page("owner", key, 600), before)
-        self.queries.get("owner", key).touched -= self.queries.TTL + 1
-        with self.assertRaisesRegex(ValueError, "过期"): self.queries.page("owner", key)
 
     def test_csv_preserves_names_that_cannot_fit_one_path_per_line(self):
         key = self.query(query="special")

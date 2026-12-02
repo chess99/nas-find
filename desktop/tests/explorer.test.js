@@ -51,6 +51,45 @@ test('polling while WebKit bounces above the first row requests page zero', asyn
   assert.deepEqual(offsets, [0]);
 });
 
+test('polling stops when the result finishes and leaves the completed page available', async () => {
+  const file = {index: 0, path: 'video.mp4'};
+  const view = viewport(1, 0), offsets = [];
+  Object.assign(view, {
+    id: 'test-query', version: 1, cache: new Map(),
+    api: {page: async (id, offset) => { offsets.push(offset); return {results: [file], complete: true}; }},
+    accept(data) { this.ready = data.complete; }, fail: assert.fail,
+  });
+  try {
+    await view.poll();
+    assert.equal(view.pollTimer, undefined);
+    await view.poll();
+    assert.deepEqual(offsets, [0]);
+    assert.equal(view.file(0), file);
+  } finally {
+    clearTimeout(view.pollTimer);
+  }
+});
+
+test('failing to load another page keeps cached files openable by path', async () => {
+  const file = {index: 0, path: 'video.mp4'}, notice = {hidden: true};
+  const view = viewport(501, 0), calls = [];
+  Object.assign(view, {
+    id: 'test-query', version: 1, ready: true, cache: new Map([[0, [file]]]), inflight: new Map(),
+    selection: {count: () => 1, focus: 0, contains: index => index === 0},
+    $: () => notice,
+    api: {
+      page: async (id, offset) => { calls.push(offset); throw Error('请重新搜索'); },
+      action: async (selected, action) => { calls.push([selected.path, action]); },
+    },
+    notify: assert.fail,
+  });
+  await view.load(500);
+  assert.equal(notice.hidden, false);
+  assert.equal(view.ready, true);
+  await view.singleAction('open');
+  assert.deepEqual(calls, [500, ['video.mp4', 'open']]);
+});
+
 test('macOS single-file menu offers an explicit application choice', async () => {
   let items, action;
   const view = Object.assign(Object.create(Explorer.prototype), {

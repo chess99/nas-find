@@ -13,9 +13,8 @@ const explorer=new Explorer($('explorer'),{
   menu:(items,context)=>popupFileMenu(items,context,{isMac,invoke,notify:toast,popup:async items=>{const menu=await window.__TAURI__.menu.Menu.new({items:items.map((item,i)=>item.separator?{item:'Separator'}:{id:`item-${i}`,text:item.text,enabled:item.enabled!==false,action:item.action})});try{await menu.popup();}finally{await menu.close();}}}),
   action:async(file,action)=>{
     if(action==='open_with'&&file.directory){toast('请选择一个文件');return;}
-    const result=await invoke('file_action',{path:file.path,action});
+    await invoke('file_action',{path:file.path,action});
     if(action==='copy_file')toast(isMac?'文件已复制，可在 Finder 粘贴':'文件已复制，可在资源管理器粘贴');
-    else if(result.fallback)toast('映射盘不可用，本次使用 UNC 共享路径');
   }
 });
 function renderSources(config){

@@ -97,6 +97,34 @@ class QueryComposition(unittest.TestCase):
         self.assertTrue(job.finished.wait(10))
         return job
 
+    def test_idle_snapshot_remains_usable_until_cache_needs_space(self):
+        idle = self.query(category="document")
+        other = self.query(query="same")
+        idle.touched -= 24 * 3600
+        self.queries._evict()
+        page = self.queries.page("owner", idle.id, 500)
+        selection = {"all": False, "ranges": [[500, 501]]}
+        batch = self.queries.selected("owner", {"id": idle.id, "selection": selection})
+        self.assertEqual(batch["paths"], [page["results"][0]["path"]])
+
+        self.queries.MAX_SNAPSHOTS = 2
+        newest = self.query(query="newest")
+        self.assertEqual(set(self.queries.jobs), {idle.id, newest.id})
+        self.assertFalse(other.path.exists())
+        with self.assertRaisesRegex(ValueError, "请重新搜索"):
+            self.queries.page("owner", other.id)
+
+    def test_disk_limit_reclaims_multiple_snapshots_and_keeps_pinned_export(self):
+        self.query(category="document")
+        self.query(query="same")
+        exporting = self.query(query="file")
+        exporting.pins += 1
+        self.queries.MAX_BYTES = exporting.path.stat().st_size
+        with self.queries.lock:
+            self.assertTrue(self.queries._evict())
+        self.assertEqual(set(self.queries.jobs), {exporting.id})
+        self.assertTrue(exporting.path.exists())
+
     def test_union_pages_selection_and_csv_keep_source_identity(self):
         job = self.query(category="document")
         self.assertIsNone(job.error)
